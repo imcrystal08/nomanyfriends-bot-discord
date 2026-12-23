@@ -29,9 +29,19 @@ db.exec(`
     warn_ban_threshold INTEGER DEFAULT 7,
     honeypot_enabled INTEGER DEFAULT 0,
     honeypot_channel TEXT,
+    honeypot_log_channel TEXT,
     honeypot_punishment TEXT DEFAULT 'ban',
     honeypot_timeout_minutes INTEGER DEFAULT 1440,
     honeypot_delete_msg_seconds INTEGER DEFAULT 86400
+  );
+
+  CREATE TABLE IF NOT EXISTS command_store (
+    guild_id TEXT NOT NULL,
+    command_name TEXT NOT NULL,
+    subcommand TEXT NOT NULL,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, command_name, subcommand)
   );
 
   CREATE TABLE IF NOT EXISTS warnings (
@@ -55,6 +65,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
+    log_channel_id TEXT,
     message_id TEXT NOT NULL,
     author_id TEXT NOT NULL,
     title TEXT,
@@ -64,9 +75,24 @@ db.exec(`
     updated_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS ticket_panels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    log_channel_id TEXT,
+    message_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    button_label TEXT DEFAULT 'Buat Tiket',
+    color TEXT DEFAULT '#0ea5e9',
+    updated_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS tickets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id TEXT NOT NULL,
+    panel_id INTEGER,
     channel_id TEXT UNIQUE NOT NULL,
     owner_id TEXT NOT NULL,
     subject TEXT NOT NULL,
@@ -74,6 +100,17 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 `);
+
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('guild_settings', 'honeypot_log_channel', 'TEXT');
+ensureColumn('announcements', 'log_channel_id', 'TEXT');
+ensureColumn('tickets', 'panel_id', 'INTEGER');
 
 function getGuildSettings(guildId) {
   let row = db.prepare('SELECT * FROM guild_settings WHERE guild_id = ?').get(guildId);
@@ -92,8 +129,8 @@ function updateGuildSetting(guildId, column, value) {
     'automod_mentions', 'automod_mention_limit', 'automod_spam',
     'automod_punishment', 'automod_timeout_minutes', 'warn_timeout_threshold',
     'warn_kick_threshold', 'warn_ban_threshold', 'honeypot_enabled',
-    'honeypot_channel', 'honeypot_punishment', 'honeypot_timeout_minutes',
-    'honeypot_delete_msg_seconds'
+    'honeypot_channel', 'honeypot_log_channel', 'honeypot_punishment',
+    'honeypot_timeout_minutes', 'honeypot_delete_msg_seconds'
   ]);
   if (!allowedColumns.has(column)) {
     throw new Error(`Kolom pengaturan tidak diizinkan: ${column}`);
@@ -103,8 +140,55 @@ function updateGuildSetting(guildId, column, value) {
   return getGuildSettings(guildId);
 }
 
+function setCommandSubcommandData(guildId, commandName, subcommand, payload) {
+  const subKey = subcommand || '_default';
+  const now = Math.floor(Date.now() / 1000);
+  const existing = getCommandSubcommandData(guildId, commandName, subKey);
+  const merged = { ...existing, ...payload };
+  db.prepare(
+    `INSERT INTO command_store (guild_id, command_name, subcommand, data_json, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(guild_id, command_name, subcommand)
+     DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`
+  ).run(guildId, commandName, subKey, JSON.stringify(merged), now);
+  return merged;
+}
+
+function getCommandSubcommandData(guildId, commandName, subcommand = '_default') {
+  const row = db
+    .prepare('SELECT data_json FROM command_store WHERE guild_id = ? AND command_name = ? AND subcommand = ?')
+    .get(guildId, commandName, subcommand || '_default');
+  if (!row) return {};
+  try {
+    return JSON.parse(row.data_json);
+  } catch {
+    return {};
+  }
+}
+
+function getGuildCommandTree(guildId) {
+  const rows = db
+    .prepare('SELECT command_name, subcommand, data_json, updated_at FROM command_store WHERE guild_id = ?')
+    .all(guildId);
+  const tree = {};
+  for (const r of rows) {
+    if (!tree[r.command_name]) tree[r.command_name] = {};
+    let parsed = {};
+    try {
+      parsed = JSON.parse(r.data_json);
+    } catch {
+      parsed = {};
+    }
+    tree[r.command_name][r.subcommand] = { ...parsed, updated_at: r.updated_at };
+  }
+  return tree;
+}
+
 module.exports = {
   db,
   getGuildSettings,
   updateGuildSetting,
+  setCommandSubcommandData,
+  getCommandSubcommandData,
+  getGuildCommandTree,
 };
