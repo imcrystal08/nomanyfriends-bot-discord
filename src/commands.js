@@ -197,7 +197,7 @@ const commands = [
       withLogChannel(
         sub
           .setName('set')
-          .setDescription('Atur channel dan hukuman Honeypot secara dinamis')
+          .setDescription('Atur channel, log, dan hukuman Honeypot secara dinamis')
           .addBooleanOption((o) => o.setName('enabled').setDescription('Aktifkan/matikan Honeypot').setRequired(true))
           .addChannelOption((o) =>
             o.setName('channel').setDescription('Channel jebakan Honeypot').addChannelTypes(ChannelType.GuildText)
@@ -221,7 +221,8 @@ const commands = [
               .setDescription('Hapus riwayat pesan saat ban (0 - 604800 detik)')
               .setMinValue(0)
               .setMaxValue(604800)
-          )
+          ),
+        'Channel log khusus untuk mencatat pesan terhapus & hukuman Honeypot'
       )
     )
     .addSubcommand((sub) => sub.setName('status').setDescription('Lihat konfigurasi Honeypot saat ini')),
@@ -256,22 +257,50 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('ticket')
-    .setDescription('Kelola tiket bantuan / laporan privat')
+    .setDescription('Kelola panel & tiket bantuan / laporan privat')
     .addSubcommand((sub) =>
       withLogChannel(
         sub
           .setName('create')
-          .setDescription('Buat channel tiket privat baru')
-          .addStringOption((o) => o.setName('subject').setDescription('Topik bantuan atau laporan').setRequired(true))
+          .setDescription('Buat panel pengumuman tiket (Embed + tombol buat tiket)')
+          .addChannelOption((o) =>
+            o.setName('channel').setDescription('Channel tujuan panel tiket').addChannelTypes(ChannelType.GuildText).setRequired(true)
+          )
+          .addStringOption((o) => o.setName('title').setDescription('Judul embed tiket').setRequired(true))
+          .addStringOption((o) => o.setName('description').setDescription('Isi pesan embed tiket').setRequired(true))
+          .addStringOption((o) => o.setName('button_label').setDescription('Label tombol (default: Buat Tiket)'))
+          .addStringOption((o) => o.setName('color').setDescription('Warna hex embed, contoh: #0ea5e9')),
+        'Channel log untuk melihat pesan member di tiket & log panel'
       )
     )
+    .addSubcommand((sub) =>
+      withLogChannel(
+        sub
+          .setName('edit')
+          .setDescription('Edit panel tiket berdasarkan ID')
+          .addIntegerOption((o) => o.setName('id').setDescription('ID panel tiket (cek via /ticket list)').setRequired(true))
+          .addStringOption((o) => o.setName('title').setDescription('Judul embed baru'))
+          .addStringOption((o) => o.setName('description').setDescription('Isi pesan embed baru'))
+          .addStringOption((o) => o.setName('button_label').setDescription('Label tombol baru'))
+          .addStringOption((o) => o.setName('color').setDescription('Warna hex baru'))
+      )
+    )
+    .addSubcommand((sub) =>
+      withLogChannel(
+        sub
+          .setName('delete')
+          .setDescription('Hapus panel tiket berdasarkan ID')
+          .addIntegerOption((o) => o.setName('id').setDescription('ID panel tiket').setRequired(true))
+      )
+    )
+    .addSubcommand((sub) => sub.setName('list').setDescription('Lihat daftar ID panel tiket di server'))
     .addSubcommand((sub) =>
       withLogChannel(sub.setName('close').setDescription('Tutup dan hapus channel tiket saat ini'))
     ),
 
   new SlashCommandBuilder()
     .setName('announce')
-    .setDescription('Buat, edit, atau hapus pengumuman (teks dan/atau embed)')
+    .setDescription('Buat, edit, atau hapus pengumuman (teks biasa atau embed)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((sub) =>
       withLogChannel(
@@ -281,10 +310,22 @@ const commands = [
           .addChannelOption((o) =>
             o.setName('channel').setDescription('Channel tujuan').addChannelTypes(ChannelType.GuildText).setRequired(true)
           )
+          .addStringOption((o) =>
+            o
+              .setName('mode')
+              .setDescription('Bentuk pengumuman (embed / text)')
+              .setRequired(true)
+              .addChoices(
+                { name: 'Teks Embed', value: 'embed' },
+                { name: 'Teks Biasa', value: 'text' }
+              )
+          )
           .addStringOption((o) => o.setName('content').setDescription('Isi pesan pengumuman').setRequired(true))
-          .addStringOption((o) => o.setName('title').setDescription('Judul embed (opsional)'))
-          .addBooleanOption((o) => o.setName('embed').setDescription('Kirim sebagai Embed? (default: true)'))
-          .addStringOption((o) => o.setName('color').setDescription('Warna hex embed, contoh: #3b82f6'))
+          .addStringOption((o) => o.setName('title').setDescription('Judul embed (khusus mode Teks Embed)'))
+          .addStringOption((o) =>
+            o.setName('color').setDescription('Warna hex embed, contoh: #3b82f6 (khusus mode Teks Embed)')
+          ),
+        'Channel log untuk mencatat announce dibuat, diedit, dan dihapus'
       )
     )
     .addSubcommand((sub) =>
@@ -292,11 +333,29 @@ const commands = [
         sub
           .setName('edit')
           .setDescription('Edit pengumuman yang sudah dibuat bot berdasarkan ID')
-          .addIntegerOption((o) => o.setName('id').setDescription('ID pengumuman (cek via /announce list)').setRequired(true))
-          .addStringOption((o) => o.setName('content').setDescription('Isi pesan baru'))
-          .addStringOption((o) => o.setName('title').setDescription('Judul embed baru'))
-          .addBooleanOption((o) => o.setName('embed').setDescription('Gunakan format Embed?'))
-          .addStringOption((o) => o.setName('color').setDescription('Warna hex baru, contoh: #22c55e'))
+          .addIntegerOption((o) =>
+            o
+              .setName('id')
+              .setDescription('ID pengumuman (ketik untuk mencari & melihat isi)')
+              .setRequired(true)
+              .setAutocomplete(true)
+          )
+          .addStringOption((o) =>
+            o
+              .setName('mode')
+              .setDescription('Ubah bentuk pengumuman (opsional)')
+              .addChoices(
+                { name: 'Teks Embed', value: 'embed' },
+                { name: 'Teks Biasa', value: 'text' }
+              )
+          )
+          .addStringOption((o) =>
+            o.setName('content').setDescription('Isi pesan baru (kosongkan untuk edit via form terisi)')
+          )
+          .addStringOption((o) => o.setName('title').setDescription('Judul baru (khusus mode Teks Embed)'))
+          .addStringOption((o) =>
+            o.setName('color').setDescription('Warna hex baru, contoh: #22c55e (khusus mode Teks Embed)')
+          )
       )
     )
     .addSubcommand((sub) =>
@@ -304,7 +363,9 @@ const commands = [
         sub
           .setName('delete')
           .setDescription('Hapus pengumuman berdasarkan ID')
-          .addIntegerOption((o) => o.setName('id').setDescription('ID pengumuman').setRequired(true))
+          .addIntegerOption((o) =>
+            o.setName('id').setDescription('ID pengumuman').setRequired(true).setAutocomplete(true)
+          )
       )
     )
     .addSubcommand((sub) => sub.setName('list').setDescription('Lihat daftar ID pengumuman tersimpan di server')),
